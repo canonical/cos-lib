@@ -157,12 +157,34 @@ Generic alert rules are in groups to ensure a predictable group name.
 
 
 class _GenericAlertGroups:
+    """Generic alert rules, grouped by how metrics reach Prometheus.
+
+    - ``application_rules``: for applications scraped directly by Prometheus (pull). ``up`` is
+      produced by Prometheus itself, so ``up < 1`` (HostDown) means the target is unreachable.
+    - ``remote_write_rules``: for applications whose metrics are scraped by a co-located collector
+      and pushed via remote-write (e.g. the cos-agent path). There, ``up`` is produced on the same
+      host, so a dead host makes ``up`` absent rather than 0, and ``up == 0`` only means a single
+      exporter is unhealthy. HostDown is therefore omitted and HostMetricsMissing is used instead.
+    - ``aggregator_rules``: for aggregators that remote-write on behalf of several applications.
+    """
+
     _application_rules: ClassVar[OfficialRuleFileFormat] = {
         "groups": [
             {
                 "name": "HostHealth",
                 "rules": [
                     _generic_alert_rules.host_down,
+                    _generic_alert_rules.host_metrics_missing,
+                ],
+            },
+        ]
+    }
+    _remote_write_rules: ClassVar[OfficialRuleFileFormat] = {
+        "groups": [
+            {
+                # Same group name as application_rules so it is a drop-in replacement.
+                "name": "HostHealth",
+                "rules": [
                     _generic_alert_rules.host_metrics_missing,
                 ],
             },
@@ -185,6 +207,12 @@ class _GenericAlertGroups:
         # Group names must be unique per alert rule file. The final group names may be adjusted by
         # the providers of alert rules to include some topology information, to address deduplication.
         return copy.deepcopy(self._application_rules)
+
+    @property
+    def remote_write_rules(self) -> OfficialRuleFileFormat:
+        # For push-based (remote-write) applications, a dead host stops sending `up` entirely,
+        # while `up == 0` only means one exporter is down; so HostDown (`up < 1`) is omitted.
+        return copy.deepcopy(self._remote_write_rules)
 
     @property
     def aggregator_rules(self) -> OfficialRuleFileFormat:
